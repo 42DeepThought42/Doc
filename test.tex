@@ -1,0 +1,190 @@
+
+\documentclass[10pt,letter]{report}
+\usepackage[T1]{fontenc}
+\usepackage{amssymb}
+\usepackage{amsmath}
+\begin{document}
+	I inted to model a closed tank that is draining. Since this tank is closed a pressurization system attempts to keep the ullage pressure at the top of tank within a set of limits. 
+	
+	At the top of the tank is a senseline that runs from the ullage volume to one side of a delta pressure transduer.
+	
+	At the bottom of the tank is another sensline that also runs to the other side of the delta pressure transducer.
+	
+	This delta pressure transducer provides me with the second system measurement the tank delta pressure.
+	
+	In the ideal case this delta pressure measurement would be the liquid pressure head of the fluid. In reality the pressurization system and dynamics of the senselines corrupt this. I intend to use a Kalman filter to attempt to remove their corruption.
+	
+	I inted to model the senseline dynamics as a first order system with a time delay.
+	
+	\[
+	\frac{Y(s)}{U(s)} = \frac{e^{-\tau_1 s}}{\tau_2 s + 1}
+	\]
+	
+	Computed the continuous linear ODE for this, excluding the pure delay for the moment, results in
+	\[
+	y(t) = e^\frac{-t}{\tau_2} \left( \frac{1}{\tau_2} \int e^\frac{t}{\tau_2} u(t) dt + C\right)
+	\]
+	
+	Discretizing this (still without a delay term) assuming $u(t)$ is constant across a zero order hold of length $\Delta t$
+	
+	\[
+	y[k] = e^\frac{-\Delta t}{\tau_2} y[k-1] + u[k-1] \left(1-e^\frac{-\Delta t}{\tau_2}\right)
+	\]
+	
+	If $\tau_1$ is a delay of $k+d \Delta t +m$ where d is the number of whole $\Delta t$ and m is fractional of it. Including the delay assuming a fractional delay and using a modified Z-transform I get
+	
+	\[
+	y[k] = e^\frac{-\Delta t}{\tau_2} y[k-1] + u[k-d] \beta_0 + u[k-d-1] \beta_1
+	\]
+	
+	where $\beta_0 = 1-e^\frac{-(\Delta t - m)}{\tau_2}$ and $\beta_1 = e^\frac{-(\Delta t - m)}{\tau_2} - e^\frac{-\Delta t}{\tau_2}$
+	
+	This shoudl describe the discrete evolution of a first order system with a pure delay.
+	
+	I intend to use this model to model the dynamics of both the top and bottom senselines, with differing $m$ and $\tau_2$ values.
+	
+	Giving labels to this system. Let the sensed ullage pressure via pressure transducer be known as $P_u$. Let the pressure at the sense port of the bottom senseline be known as $P_t$. Let the delayed first order ullage pressure at one side of the delta pressure transducer be known as $P_1$. Let the tank bottom pressure at the other side of the delta pressure transducer be known as $P_2$.
+	
+	This system has a third measurement, acceleration since the tank is allowed to change acceleration.
+	
+	In the ideal case the liquid pressure head should be 
+	\[
+	 \Delta P_{ideal} = P_t - P_u = \rho g h
+	\]
+	
+	Realistically the sensed liquid pressure head will be corrupted by the senseline delays and dynamics. As more realistically sensed by the delta pressure transducer, it should be
+	\[
+	\Delta P = P_2 - P_1
+	\]
+	
+	where
+	\[
+	P_1[k] = e^\frac{-\Delta t}{\tau_ull} P_1[k-1] + P_u[k-d] \beta_{0,ull} + P_u[k-d-1] \beta_{1,ull}
+	\]
+	\[
+	P_2[k] = e^\frac{-\Delta t}{\tau_tot} P_2[k-1] + P_t[k-d] \beta_{0,tot} + P_t[k-d-1] \beta_{1,tot}
+	\]
+	
+	I need to implement a Kalman filter to attempt to filter out the corruption in the as sensed delta pressure transducer using the ullage pressure $P_u$ and the model to do it. 
+	
+	\section{The Filter}
+	
+	An extended Kalman filter takes on the equations and following terms.
+
+	\begin{equation*}
+		\begin{aligned}
+			\mathbf{F}_{t} = \frac{\partial \mathbf{f}}{\partial \mathbf{x}_{t-1}}\bigg|_{\mathbf{x}_{t-1}=\hat{\mathbf{x}}_{t-1|t-1}} & \mathbf{F}_{\mathbf{w}} = \frac{\partial \mathbf{f}}{\partial \mathbf{w}_{t}} \bigg|_{\substack{  \mathbf{x}_{t-1}=\hat{\mathbf{x}}_{t-1|t-1} \\  \mathbf{w}_{t}=0}}   \\
+		\end{aligned} 
+	\end{equation*}
+	\begin{equation*}
+		\begin{aligned}
+			\mathbf{H}_{t} = \frac{\partial \mathbf{h}}{\partial \mathbf{x}_{t}}\bigg|_{\mathbf{x}_{t}=\hat{\mathbf{x}}_{t|t-1}}  & \mathbf{H}_{\mathbf{v}} = \frac{\partial \mathbf{h}}{\partial \mathbf{v}_{t}} \bigg|_{\substack{ \mathbf{x}_{t}=\hat{\mathbf{x}}_{t|t-1} \\   \mathbf{v}_{t} = 0}} \\
+		\end{aligned}
+	\end{equation*}
+
+	\begin{equation*}
+		\boxed{  \begin{aligned}
+				& \hat{\mathbf{x}}_{t|t-1} = \mathbf{f}(\hat{\mathbf{x}}_{t-1|t-1}, \mathbf{u}_{t} , 0 ) \\
+				& \mathbf{P}_{t|t-1} = \mathbf{F}_{t}\mathbf{P}_{t-1|t-1}\mathbf{F}_{t}^{\intercal} + \mathbf{F}_{\mathbf{w}}\mathbf{Q}_{t} \mathbf{F}_{\mathbf{w}}^{\intercal}
+		\end{aligned} }
+	\end{equation*}
+	
+	\begin{equation*}
+		\boxed{ \begin{aligned}
+				&     \mathbf{K}_{t} = \mathbf{P}_{t|t-1}\mathbf{H}_{t}^{\intercal}(\mathbf{H}_{t}\mathbf{P}_{t|t-1}\mathbf{H}_{t}^{\intercal} + \mathbf{H}_{\mathbf{v}}\mathbf{R}_{t} \mathbf{H}_{\mathbf{v}}^{\intercal} )^{-1} \\
+				& \hat{\mathbf{x}}_{t|t}  = \hat{\mathbf{x}}_{t|t-1} + \mathbf{K}_{t}( \mathbf{z}_{t} - \mathbf{h}(\hat{\mathbf{x}}_{t|t-1}, 0)) \\
+				&     \mathbf{P}_{t|t}    = (\mathbf{I} - \mathbf{K}_{t}\mathbf{H}_{t})\mathbf{P}_{t|t-1}
+		\end{aligned} } 
+	\end{equation*}
+	
+	
+	\subsection{Terms}
+	
+	\begin{equation*}
+		\begin{aligned}
+			& \text{State-Transition Model: } & \mathbf{x}_{t} = \mathbf{f}(\mathbf{x}_{t-1}, \mathbf{u}_{t} , \mathbf{w}_{t}) \\
+			& \text{Observation Model: } &  \mathbf{z}_{t} = \mathbf{h}(\mathbf{x}_{t}, \mathbf{v}_{t})
+		\end{aligned}
+	\end{equation*}
+	
+	Let the state vector be...
+	
+	\[
+	\hat{\mathbf{x}} = 
+	\begin{bmatrix}
+		P_1 \\
+		P_2 \\
+		h \\
+		\dot{h} \\
+		P_u[k-1] \\
+		\vdots \\
+		P_u[k-d] \\
+		P_t[k-1] \\
+		\vdots \\
+		P_t[k-d]
+	\end{bmatrix}
+	\]
+	
+
+	
+	Let the measurement vector be...
+	
+	\[
+	\mathbf{z} =
+	\begin{bmatrix}
+		\Delta P_{sensed}
+	\end{bmatrix}
+	\]
+	
+	Let the input vector be...
+	\[
+	\mathbf{u} =
+	\begin{bmatrix}
+		P_{ull,sensed} \\
+		a_{sensed}
+	\end{bmatrix}
+	\]
+	
+	Assume delay term does not span more than 1 $\Delta t$ frame. The state-transition function $\mathbf{f}(\mathbf{x}_{t-1}, \mathbf{u}_{t} , \mathbf{w}_{t})$ is...
+	
+
+	\begin{equation*}
+		\begin{aligned}
+			P_1[k] &= e^\frac{-\Delta t}{\tau_{ull}} P_1[k-1] + P_u[k-1] \beta_{0,ull} + P_u[k-2] \beta_{1,ull} \\
+			P_2[k] &= e^\frac{-\Delta t}{\tau_{tot}} P_2[k-1] + P_t[k-1] \beta_{0,tot} + P_t[k-2] \beta_{1,tot} \\
+			h[k] &= h[k-1] + \dot{h}[k-1] \Delta t \\
+			\dot{h}[k] &= \dot{h}[k-1] \\
+			P_u[k] &= P_{ull,sensed}[k] \\
+			P_u[k-1] &= P_u[k]' \\
+			P_t[k] &= P_{ull,sensed}[k] + \rho a_{sensed}[k] h[k-1] \\
+			P_t[k-1] &= P_t[k]'
+		\end{aligned}
+	\end{equation*}
+
+	
+	Next is $\mathbf{F_t}$ which is the Jacobian of $\mathbf{f}$ w.r.t. $\hat{\mathbf{x}}$
+	
+	\begin{equation*}
+		\mathbf{F_t} =
+		\begin{bmatrix}
+			e^\frac{-\Delta t}{\tau_{ull}} & 0 & 0 & 0 & \beta_{0,ull} & \beta_{1,ull} & 0 & 0 \\
+			0 & e^\frac{-\Delta t}{\tau_{tot}} & 0 & 0 & 0 & 0 & \beta_{0,tot} & \beta_{1,tot} \\
+			0 & 0 & 1 & \Delta t & 0 & 0 & 0 & 0 \\
+			0 & 0 & 0 & 1 & 0 & 0 & 0 & 0 \\
+			0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 \\
+			0 & 0 & 0 & 0 & 1 & 0 & 0 & 0 \\
+			0 & 0 & \rho a_{sensed}[k] & 0 & 0 & 0 & 0 & 0 \\
+			0 & 0 & 0 & 0 & 0 & 0 & 1 & 0
+		\end{bmatrix}
+	\end{equation*}
+	
+	Next is $\mathbf{H_t}$ which is the Jacobian of $\mathbf{h}$ w.r.t. current $\hat{\mathbf{x}}$
+	
+	\begin{equation*}
+		\mathbf{H_t} =
+		\begin{bmatrix}
+			-1 & 1 & 0 & 0 & 0 & 0 & 0 & 0
+		\end{bmatrix}
+	\end{equation*}
+	
+\end{document}
